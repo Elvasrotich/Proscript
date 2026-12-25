@@ -399,4 +399,4 @@ If you distribute this project under the MIT License, include an actual `LICENSE
 
 **VS Code Code Reveal Automation**
 
-Built with AutoHotkey v2 for automated code demonstrations and presentations.
+Built with AutoHotkey v2 for automated code demonstrations and presentations./
