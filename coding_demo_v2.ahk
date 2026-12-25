@@ -43,6 +43,61 @@ charIndex := 1
 currentContent := ""
 phase := "idle"
 nextActionAt := 0
+scriptStartedAt := A_TickCount
+scheduleActive := false
+scheduleStarted := false
+scheduleStartAt := ""
+scheduleStopAt := ""
+
+; ============================================================
+; DISPLAY TAB SAFETY
+; ============================================================
+
+ActiveDisplayFileName() {
+    global files
+    title := WinGetTitle("A")
+
+    for fileName in files {
+        escapedName := StrReplace(fileName, ".", "\.")
+        if RegExMatch(title, "i)\b" escapedName "\b")
+            return fileName
+    }
+
+    return ""
+}
+
+ActivateDisplayFile(fileName) {
+    global displayDir
+
+    if (ActiveDisplayFileName() = fileName)
+        return true
+
+    Send("^p")
+    Sleep(150)
+    SendText(displayDir "\" fileName)
+    Sleep(150)
+    Send("{Enter}")
+    Sleep(300)
+
+    return (ActiveDisplayFileName() = fileName)
+}
+
+CanEditDisplayFile() {
+    global running, manualPaused, focusPaused, fileIndex, files
+
+    if !(
+        running
+        && !manualPaused
+        && !focusPaused
+        && WinActive("ahk_exe Code.exe")
+    )
+        return false
+
+    if (fileIndex < 1 || fileIndex > files.Length)
+        return false
+
+    return (ActiveDisplayFileName() = files[fileIndex])
+}
 
 ; ============================================================
 ; GUI
@@ -76,19 +131,41 @@ stopButton := mainGui.AddButton(
     "Stop"
 )
 
+mainGui.AddText("xm y+10", "Start (HH:MM):")
+startTimeInput := mainGui.AddEdit("x+5 w75", FormatTime(DateAdd(A_Now, 5, "Minutes"), "HH:mm"))
+mainGui.AddText("x+15", "Stop:")
+stopTimeInput := mainGui.AddEdit("x+5 w75", FormatTime(DateAdd(A_Now, 65, "Minutes"), "HH:mm"))
+
+scheduleButton := mainGui.AddButton("xm w145", "Schedule")
+cancelScheduleButton := mainGui.AddButton("x+5 w145", "Cancel Schedule")
+
 statusText := mainGui.AddText(
     "xm w295 Center",
     "Status: Stopped"
+)
+
+scheduleStatusText := mainGui.AddText(
+    "xm w295 Center",
+    "Schedule: Not set"
+)
+
+elapsedText := mainGui.AddText(
+    "xm w295 Center",
+    "Script running: 00:00:00"
 )
 
 startButton.OnEvent("Click", (*) => StartDemo())
 pauseButton.OnEvent("Click", (*) => PauseDemo())
 resumeButton.OnEvent("Click", (*) => ResumeDemo())
 stopButton.OnEvent("Click", (*) => StopDemo())
+scheduleButton.OnEvent("Click", (*) => ScheduleDemo())
+cancelScheduleButton.OnEvent("Click", (*) => CancelSchedule())
 
 mainGui.OnEvent("Close", (*) => ExitApp())
 
 mainGui.Show()
+SetTimer(UpdateScriptRuntime, 250)
+SetTimer(CheckSchedule, 500)
 
 ; ============================================================
 ; HOTKEYS
@@ -98,6 +175,109 @@ F6::StartDemo()
 F7::PauseDemo()
 F8::ResumeDemo()
 F9::StopDemo()
+
+UpdateScriptRuntime() {
+    global scriptStartedAt, elapsedText
+
+    elapsedSeconds := Floor((A_TickCount - scriptStartedAt) / 1000)
+    hours := Floor(elapsedSeconds / 3600)
+    minutes := Floor(Mod(elapsedSeconds, 3600) / 60)
+    seconds := Mod(elapsedSeconds, 60)
+
+    elapsedText.Text := "Script running: "
+        . Format("{1:02}:{2:02}:{3:02}", hours, minutes, seconds)
+}
+
+ScheduleDemo() {
+    global running, scheduleActive, scheduleStarted
+    global scheduleStartAt, scheduleStopAt
+    global startTimeInput, stopTimeInput, scheduleStatusText, statusText
+
+    if running {
+        statusText.Text := "Status: Stop the demo before scheduling"
+        return
+    }
+
+    startTime := Trim(startTimeInput.Value)
+    stopTime := Trim(stopTimeInput.Value)
+
+    if (!RegExMatch(startTime, "^(?:[01]\d|2[0-3]):[0-5]\d$")
+        || !RegExMatch(stopTime, "^(?:[01]\d|2[0-3]):[0-5]\d$")) {
+        MsgBox("Enter start and stop times using 24-hour HH:MM format.")
+        return
+    }
+
+    startDate := SubStr(A_Now, 1, 8)
+    if (startTime <= FormatTime(A_Now, "HH:mm"))
+        startDate := FormatTime(DateAdd(A_Now, 1, "Days"), "yyyyMMdd")
+    scheduleStartAt := startDate StrReplace(startTime, ":") "00"
+    startSeconds := DateDiff(scheduleStartAt, A_Now, "Seconds")
+
+    if (startSeconds <= 0) {
+        startDate := FormatTime(DateAdd(A_Now, 1, "Days"), "yyyyMMdd")
+        scheduleStartAt := startDate StrReplace(startTime, ":") "00"
+    }
+
+    stopDate := SubStr(scheduleStartAt, 1, 8)
+    if (stopTime <= startTime)
+        stopDate := FormatTime(DateAdd(scheduleStartAt, 1, "Days"), "yyyyMMdd")
+    scheduleStopAt := stopDate StrReplace(stopTime, ":") "00"
+
+    scheduleActive := true
+    scheduleStarted := false
+    scheduleStatusText.Text := "Schedule: "
+        . FormatTime(scheduleStartAt, "MM/dd HH:mm")
+        . " to "
+        . FormatTime(scheduleStopAt, "MM/dd HH:mm")
+    statusText.Text := "Status: Waiting for scheduled start"
+}
+
+CancelSchedule() {
+    global scheduleStarted, statusText
+
+    if scheduleStarted
+        StopDemo(false)
+
+    ClearSchedule()
+    statusText.Text := "Status: Schedule cancelled"
+}
+
+ClearSchedule() {
+    global scheduleActive, scheduleStarted
+    global scheduleStartAt, scheduleStopAt, scheduleStatusText
+
+    scheduleActive := false
+    scheduleStarted := false
+    scheduleStartAt := ""
+    scheduleStopAt := ""
+    scheduleStatusText.Text := "Schedule: Not set"
+}
+
+CheckSchedule() {
+    global running, scheduleActive, scheduleStarted
+    global scheduleStartAt, scheduleStopAt, statusText
+
+    if !scheduleActive
+        return
+
+    if !scheduleStarted && (DateDiff(scheduleStartAt, A_Now, "Seconds") <= 0) {
+        scheduleStarted := true
+        statusText.Text := "Status: Starting scheduled demonstration"
+        StartDemo(true)
+
+        if !running {
+            ClearSchedule()
+            statusText.Text := "Status: Scheduled start failed"
+            return
+        }
+    }
+
+    if scheduleStarted && (DateDiff(scheduleStopAt, A_Now, "Seconds") <= 0) {
+        StopDemo(false)
+        ClearSchedule()
+        statusText.Text := "Status: Scheduled stop completed"
+    }
+}
 
 ; ============================================================
 ; LOAD AND VALIDATE SOURCE FILES
@@ -158,12 +338,17 @@ LoadSourceFiles() {
 ; START DEMONSTRATION
 ; ============================================================
 
-StartDemo() {
+StartDemo(isScheduled := false) {
 
-    global running, manualPaused, focusPaused
+    global running, manualPaused, focusPaused, scheduleActive
     global fileIndex, currentTab, charIndex
     global currentContent, phase, nextActionAt
     global statusText, focusCheckInterval
+
+    if (scheduleActive && !isScheduled) {
+        statusText.Text := "Status: Cancel schedule before starting manually"
+        return
+    }
 
     if running {
         return
@@ -181,6 +366,11 @@ StartDemo() {
 
     if !WinWaitActive("ahk_exe Code.exe", , 5) {
         MsgBox("Could not activate Visual Studio Code.")
+        return
+    }
+
+    if !ActivateDisplayFile(files[1]) {
+        MsgBox("Could not open demo1.py in Visual Studio Code.`nKeep demo1.py to demo5.py open and try again.")
         return
     }
 
@@ -215,7 +405,7 @@ StartDemo() {
 CheckVSCodeFocus() {
 
     global running, manualPaused, focusPaused
-    global statusText
+    global statusText, fileIndex, files
 
     if !running
         return
@@ -236,6 +426,19 @@ CheckVSCodeFocus() {
             statusText.Text := "Status: Resuming"
         }
     }
+
+    if (running && !manualPaused && !focusPaused) {
+        activeName := ActiveDisplayFileName()
+
+        if (fileIndex >= 1
+            && fileIndex <= files.Length
+            && activeName != ""
+            && activeName != files[fileIndex]) {
+            statusText.Text := "Status: Paused - Wrong display tab"
+        } else if (activeName = "" && WinActive("ahk_exe Code.exe")) {
+            statusText.Text := "Status: Paused - README or other file"
+        }
+    }
 }
 
 ; ============================================================
@@ -243,15 +446,7 @@ CheckVSCodeFocus() {
 ; ============================================================
 
 CanContinue() {
-
-    global running, manualPaused, focusPaused
-
-    return (
-        running
-        && !manualPaused
-        && !focusPaused
-        && WinActive("ahk_exe Code.exe")
-    )
+    return CanEditDisplayFile()
 }
 
 ; ============================================================
@@ -357,11 +552,17 @@ EngineTick() {
         if !CanContinue()
             return
 
-        Send("^{PgDn}")
-
-        currentTab++
         fileIndex++
 
+        if !ActivateDisplayFile(files[fileIndex]) {
+            statusText.Text := "Status: Paused - Target tab not found"
+            running := false
+            SetTimer(EngineTick, 0)
+            SetTimer(CheckVSCodeFocus, 0)
+            return
+        }
+
+        currentTab++
         charIndex := 1
         currentContent := sources[fileIndex]
 
@@ -397,9 +598,11 @@ EngineTick() {
             if !CanContinue()
                 return
 
-            Send("^{PgUp}")
-
             currentTab--
+            fileIndex := currentTab
+
+            if !ActivateDisplayFile(files[fileIndex])
+                return
 
             nextActionAt := A_TickCount + 300
 
@@ -450,10 +653,11 @@ EngineTick() {
         if !CanContinue()
             return
 
-        Send("^{PgDn}")
-
-        currentTab++
         fileIndex++
+        currentTab++
+
+        if !ActivateDisplayFile(files[fileIndex])
+            return
 
         phase := "clear"
 
@@ -473,9 +677,11 @@ EngineTick() {
             if !CanContinue()
                 return
 
-            Send("^{PgUp}")
-
             currentTab--
+            fileIndex := currentTab
+
+            if !ActivateDisplayFile(files[fileIndex])
+                return
 
             nextActionAt := A_TickCount + 300
 
@@ -533,10 +739,11 @@ EngineTick() {
         if !CanContinue()
             return
 
-        Send("^{PgDn}")
-
-        currentTab++
         fileIndex++
+        currentTab++
+
+        if !ActivateDisplayFile(files[fileIndex])
+            return
 
         phase := "initial_clear"
 
@@ -556,9 +763,11 @@ EngineTick() {
             if !CanContinue()
                 return
 
-            Send("^{PgUp}")
-
             currentTab--
+            fileIndex := currentTab
+
+            if !ActivateDisplayFile(files[fileIndex])
+                return
 
             nextActionAt := A_TickCount + 300
 
@@ -627,10 +836,13 @@ ResumeDemo() {
 ; STOP
 ; ============================================================
 
-StopDemo() {
+StopDemo(cancelScheduledRun := true) {
 
-    global running, manualPaused, focusPaused
+    global running, manualPaused, focusPaused, scheduleActive
     global phase, statusText
+
+    if (cancelScheduledRun && scheduleActive)
+        ClearSchedule()
 
     running := false
     manualPaused := false

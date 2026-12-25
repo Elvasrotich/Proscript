@@ -17,6 +17,8 @@ It also includes automatic focus detection, allowing the demonstration to pause 
 - **Automatic saving:** Saves each display file after completing it.
 - **Automatic reset:** Clears the display files after completing a cycle.
 - **Continuous demonstration:** Repeats the process until stopped.
+- **Script uptime:** Displays how long the automation script has been running.
+- **Display-tab protection:** Types only in `demo1.py` through `demo5.py`; README and other open files are never modified.
 
 ## Requirements
 
@@ -153,6 +155,12 @@ The control window will appear.
 
 Press F6 to start the demonstration.
 
+To schedule a one-time run, enter start and stop times in 24-hour `HH:MM`
+format in the control window and click **Schedule**. The next occurrence of
+the start time is used; if the stop time is the same or earlier, it is
+scheduled for the following day. **Cancel Schedule** cancels the pending
+schedule, and stops the demo too if the scheduled run has already started.
+
 ## Keyboard Controls
 
 | Shortcut | Action |
@@ -161,6 +169,9 @@ Press F6 to start the demonstration.
 | F7 | Manually pause |
 | F8 | Resume |
 | F9 | Stop |
+
+The control window also shows the automation's uptime and the scheduled start
+and stop times, if set.
 
 ### Automatic focus detection
 
@@ -184,6 +195,13 @@ The automation follows a repeating sequence.
 ### 1. Source loading
 
 The script reads all five original source files from `source_files/`.
+The source files are read-only inputs. The script never writes to or clears
+`source_files/demo1.py` through `source_files/demo5.py`.
+
+Before typing or clearing, the script verifies that the active VS Code tab matches
+the configured `demo1.py` through `demo5.py` display file. It activates that
+display file explicitly. If the README or another file is selected, no text is
+sent and the demonstration pauses instead of modifying the wrong file.
 
 ### 2. Initial preparation
 
